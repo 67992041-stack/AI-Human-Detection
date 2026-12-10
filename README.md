@@ -1,64 +1,125 @@
-
 # AI Human Detection System
 
-## Project Overview
+An AI-based Human Detection System using YOLO, Python, OpenCV, and ESP32-CAM.
 
-This project is an AI-based human detection system
-using YOLOv8n and two cameras.
+## 1. Project Overview
 
-The system is designed to use:
-- PC Webcam
-- ESP32-CAM
+This project is designed to detect humans using an AI-based computer vision system.
 
-YOLOv8n runs on the PC to detect humans from
-both camera streams.
+The system uses:
+- **ESP32-CAM:** Captures images and streams live video over Wi-Fi.
+- **PC / Laptop:** Receives camera images and runs the AI detection program.
+- **YOLO:** Detects humans in images and video.
+- **Python and OpenCV:** Handle image processing and camera input.
 
-## Features
+## 2. System Architecture
 
-- Dual camera support
-- Real-time human detection
-- Person detection
-- Bounding box visualization
-- Confidence score
-- People counting
+```text
+       ESP32-CAM
+     (Camera Module)
+            |
+            | Wi-Fi
+            v
+       PC / Laptop
+            |
+            v
+      Python + OpenCV
+            |
+            v
+        YOLO Model
+            |
+            v
+     Human Detection
+```
 
-## Hardware
+## 3. Project Structure
 
-- Laptop / PC
-- PC Webcam
+```text
+AI-Human-Detection/
+│
+├── ESP32-CAM/
+│   └── esp32cam_yolo.ino
+│
+├── PC/
+│   ├── dual_camera_yolo.py
+│   ├── human_detection.py
+│   ├── test_camera.py
+│   └── requirements.txt
+│
+├── .gitignore
+└── README.md
+```
+
+## 4. Hardware Requirements
+
 - AI Thinker ESP32-CAM
 - ESP32-CAM-MB
+- USB cable
+- PC or Laptop
+- Wi-Fi connection
 
-## Software
+## 5. Software Requirements
 
-- Python 3.13
-- OpenCV
-- Ultralytics YOLOv8n
+- Python
 - Arduino IDE
 - Visual Studio Code
+- OpenCV
+- Ultralytics YOLO
+- NumPy
 
-## Project Structure
+## 6. Installation
 
-- PC: Python application and AI detection
-- ESP32-CAM: Camera streaming firmware
+### Step 1: Clone the Repository
 
-## Installation
+```bash
+git clone https://github.com/67992041-stack/AI-Human-Detection.git
+```
 
-Install the required libraries:
+### Step 2: Install Python Dependencies
 
+Open the terminal inside the PC folder:
+
+```bash
+cd PC
 pip install -r requirements.txt
+```
 
-## Run
+### Step 3: Configure ESP32-CAM
 
+1. Open `ESP32-CAM/esp32cam_yolo.ino` in Arduino IDE.
+2. Select the AI Thinker ESP32-CAM board.
+3. Enter your Wi-Fi name and password in the code.
+4. Upload the program to ESP32-CAM.
+
+### Step 4: Run Human Detection
+
+Run the PC detection program:
+
+```bash
+python human_detection.py
+```
+
+For the dual-camera program:
+
+```bash
 python dual_camera_yolo.py
+```
 
-## AI Model
+## 7. How It Works
 
-YOLOv8n
+1. ESP32-CAM captures images.
+2. ESP32-CAM sends live video through Wi-Fi.
+3. The PC receives camera images.
+4. YOLO processes the images.
+5. The system identifies humans in the camera view.
 
-Detection class:
-Person (Class ID: 0)
+## 8. Project Goal
 
-## Project Status
+The goal of this project is to develop an AI-based human detection system using affordable hardware and open-source software.
 
-Development in progress.
+## 9. Developer
+
+AI Human Detection Project
+
+**Repository:**  
+https://github.com/67992041-stack/AI-Human-Detection
