@@ -1,0 +1,10 @@
+
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.vscode/
+runs/
+*.pt
+PC/yolov8n.pt
