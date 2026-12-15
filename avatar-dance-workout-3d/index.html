@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avatar Dance Workout 3D</title>
+<style>
+  :root { --orange:#ff7a1a; --bg:#0d0b1a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:#fff; font-family:"Noto Sans Thai","Segoe UI",system-ui,sans-serif; overflow:hidden; }
+  #stage { position:fixed; inset:0; }
+  canvas#gl { width:100%; height:100%; display:block; }
+
+  /* ภาพกล้องสดในหน้าต่างเดียวกัน */
+  #pip { position:fixed; right:16px; bottom:16px; width:260px; aspect-ratio:4/3; border-radius:14px; overflow:hidden;
+         border:2px solid var(--orange); box-shadow:0 6px 24px #0008; background:#000; }
+  #pip video, #pip canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+  #pip .tag { position:absolute; left:8px; top:6px; z-index:2; font-size:11px; background:#000a; padding:2px 8px; border-radius:99px; }
+
+  #hud { position:fixed; left:16px; top:16px; display:flex; gap:12px; align-items:stretch; }
+  .card { background:#1b1630cc; border:1px solid #ffffff22; border-radius:12px; padding:10px 14px; backdrop-filter:blur(6px); }
+  .card small { display:block; opacity:.7; font-size:11px; }
+  .card b { font-size:22px; font-variant-numeric:tabular-nums; }
+  #bar { width:150px; height:10px; background:#ffffff22; border-radius:99px; margin-top:6px; overflow:hidden; }
+  #bar i { display:block; height:100%; width:0; background:linear-gradient(90deg,#ffd23f,var(--orange),#ff3d6e); transition:width .1s; }
+
+  #hint { position:fixed; left:50%; bottom:14px; transform:translateX(-50%); font-size:13px; opacity:.75; background:#0007; padding:6px 14px; border-radius:99px; }
+  kbd { background:#ffffff26; padding:1px 7px; border-radius:5px; font-family:inherit; }
+
+  .overlay { position:fixed; inset:0; display:flex; flex-direction:column; gap:14px; align-items:center; justify-content:center; text-align:center;
+             background:radial-gradient(circle at 50% 40%, #2a1b4d, #0d0b1a 70%); z-index:10; padding:20px; }
+  .overlay h1 { margin:0; font-size:clamp(28px,5vw,52px); }
+  .overlay h1 span { color:var(--orange); }
+  .overlay p { margin:0; opacity:.8; max-width:520px; line-height:1.6; }
+  button { background:var(--orange); color:#1a0f00; border:0; padding:14px 34px; font-size:18px; font-weight:700; border-radius:99px; cursor:pointer; }
+  button:hover { filter:brightness(1.1); }
+  #status { min-height:1.4em; color:#ffd23f; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+
+<div id="stage"><canvas id="gl"></canvas></div>
+
+<div id="hud" class="hidden">
+  <div class="card"><small>เวลา</small><b id="time">00:00</b></div>
+  <div class="card"><small>พลังงานการเต้น</small><div id="bar"><i></i></div></div>
+  <div class="card"><small>คะแนน</small><b id="score">0</b></div>
+</div>
+
+<div id="pip" class="hidden">
+  <span class="tag">● กล้องสด</span>
+  <video id="cam" playsinline muted></video>
+  <canvas id="overlay"></canvas>
+</div>
+
+<div id="hint" class="hidden">กด <kbd>Q</kbd> หรือ <kbd>ESC</kbd> เพื่อปิดโปรแกรม</div>
+
+<div id="start" class="overlay">
+  <h1>Avatar <span>Dance</span> Workout 3D</h1>
+  <p>ยืนห่างจากกล้องให้เห็นตัวเต็มประมาณ 2 เมตร อวตารจะขยับแขน ขา และลำตัวตามคุณ พร้อมแสดงใบหน้าจากกล้องบนศีรษะแบบเรียลไทม์</p>
+  <button id="btnStart">เริ่มเล่น</button>
+  <div id="status"></div>
+</div>
+
+<div id="closed" class="overlay hidden">
+  <h1>ปิดโปรแกรมแล้ว</h1>
+  <p>กล้องถูกปิดเรียบร้อย</p>
+  <button id="btnRestart">เริ่มใหม่</button>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { PoseLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+
+const $ = (id) => document.getElementById(id);
+const video = $('cam'), ov = $('overlay'), octx = ov.getContext('2d');
+
+/* ---------------- Scene ---------------- */
+const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0b1a);
+scene.fog = new THREE.Fog(0x0d0b1a, 6, 14);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 50);
+camera.position.set(0, 1.35, 4.2);
+camera.lookAt(0, 1.0, 0);
+
+scene.add(new THREE.HemisphereLight(0xbbaaff, 0x221133, 0.9));
+const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(2, 4, 3); scene.add(key);
+const rim1 = new THREE.PointLight(0xff3d6e, 18, 8); rim1.position.set(-2.5, 1.5, -1); scene.add(rim1);
+const rim2 = new THREE.PointLight(0x3dc8ff, 18, 8); rim2.position.set(2.5, 1.5, -1); scene.add(rim2);
+
+// พื้นเวทีเต้น
+const tiles = [];
+const tileGeo = new THREE.BoxGeometry(0.46, 0.04, 0.46);
+for (let x = -4; x <= 4; x++) for (let z = -4; z <= 3; z++) {
+  const m = new THREE.MeshStandardMaterial({ color: 0x241a40, emissive: 0x000000, roughness: .5, metalness: .3 });
+  const t = new THREE.Mesh(tileGeo, m); t.position.set(x * 0.5, -0.02, z * 0.5); scene.add(t);
+  tiles.push({ m, x, z });
+}
+const blob = new THREE.Mesh(new THREE.CircleGeometry(0.45, 32),
+  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .35 }));
+blob.rotation.x = -Math.PI / 2; blob.position.y = 0.005; scene.add(blob);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+/* ---------------- Avatar ---------------- */
+const ORANGE = 0xff7a1a, DARK = 0x1c1f2e, SKIN = 0xf2c19b, HAIR = 0x2b1a12, SHOE = 0xf2f2f2;
+const mat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: .65 });
+
+// ท่อนแขนขา: origin อยู่ที่ปลายเริ่มต้น ชี้ไปทาง +Y ความยาว 1
+function limb(rTop, rBot, color) {
+  const g = new THREE.CylinderGeometry(rTop, rBot, 1, 16); g.translate(0, 0.5, 0);
+  const m = new THREE.Mesh(g, mat(color)); scene.add(m); return m;
+}
+function ball(r, color) { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 16), mat(color)); scene.add(m); return m; }
+
+const L = { upperArm: .30, foreArm: .27, thigh: .46, shin: .44, torso: .52, shoulder: .20, hip: .10 };
+
+const av = {
+  pelvis: new THREE.Mesh(new THREE.BoxGeometry(.32, .20, .19), mat(DARK)),
+  torso: new THREE.Group(),
+  neck: limb(.045, .05, SKIN),
+  head: new THREE.Group(),
+  arms: [], legs: []
+};
+scene.add(av.pelvis); scene.add(av.torso); scene.add(av.head);
+
+// ลำตัว (เสื้อส้ม)
+const chest = new THREE.Mesh(new THREE.BoxGeometry(.40, .52, .21), mat(ORANGE)); chest.position.y = .27; av.torso.add(chest);
+const stripe = new THREE.Mesh(new THREE.BoxGeometry(.405, .06, .215), mat(0xffd23f)); stripe.position.y = .30; av.torso.add(stripe);
+
+// ศีรษะ: ผมสีเข้ม + หน้าจากกล้อง
+const HR = 0.13;
+av.head.add(new THREE.Mesh(new THREE.SphereGeometry(HR, 28, 20), mat(HAIR)));
+const faceTex = new THREE.VideoTexture(video);
+faceTex.colorSpace = THREE.SRGBColorSpace;
+const CAP = 1.55;
+const faceGeo = new THREE.SphereGeometry(HR * 1.015, 32, 24, Math.PI / 2 - CAP / 2, CAP, Math.PI / 2 - CAP / 2, CAP);
+const face = new THREE.Mesh(faceGeo, new THREE.MeshBasicMaterial({ map: faceTex }));
+av.head.add(face);
+
+// แขน: [ไหล่, ศอก, ข้อมือ] / ขา: [สะโพก, เข่า, ข้อเท้า]
+function makeChain(c1, c2, r1, r2, endBall) {
+  return { a: limb(r1, r1 * .9, c1), b: limb(r1 * .9, r2, c2), j: ball(r1 * 1.05, c1), k: ball(r1 * .9, c2), e: endBall };
+}
+const armR = makeChain(ORANGE, SKIN, .05, .04, ball(.05, SKIN));   // แขนขวาของผู้เล่น (ขึ้นด้านขวาของจอ)
+const armL = makeChain(ORANGE, SKIN, .05, .04, ball(.05, SKIN));
+const legR = makeChain(DARK, DARK, .07, .05, new THREE.Mesh(new THREE.BoxGeometry(.10, .07, .22), mat(SHOE)));
+const legL = makeChain(DARK, DARK, .07, .05, new THREE.Mesh(new THREE.BoxGeometry(.10, .07, .22), mat(SHOE)));
+scene.add(legR.e, legL.e);
+
+/* ---------------- Pose state ---------------- */
+const P = Array.from({ length: 33 }, () => new THREE.Vector3(0, 0, 0));   // ตำแหน่งที่ smooth แล้ว (พิกัด three, กลับซ้ายขวาแบบกระจก)
+const REST = {
+  0: [0, 1.65, 0], 7: [.07, 1.65, 0], 8: [-.07, 1.65, 0], 11: [.2, 1.5, 0], 12: [-.2, 1.5, 0],
+  13: [.25, 1.25, 0], 14: [-.25, 1.25, 0], 15: [.27, 1.0, 0], 16: [-.27, 1.0, 0],
+  23: [.1, 1.0, 0], 24: [-.1, 1.0, 0], 25: [.1, .55, 0], 26: [-.1, .55, 0], 27: [.1, .1, 0], 28: [-.1, .1, 0]
+};
+// ค่าเริ่มต้น: ยืนตรง (x กลับด้านเพราะ 12 = ขวาของผู้เล่น = ขวาของจอ)
+for (const k in REST) { const r = REST[k]; P[k].set(-r[0], r[1], r[2]); }
+let NL = null;                         // landmark ปกติ (ภาพ) สำหรับครอปใบหน้า
+const faceCrop = { x: .5, y: .4, w: .25 };
+const root = new THREE.Vector3(0, .95, 0);
+let baseY = null;
+
+const V = {
+  a: new THREE.Vector3(), b: new THREE.Vector3(), up: new THREE.Vector3(), r: new THREE.Vector3(),
+  f: new THREE.Vector3(), up2: new THREE.Vector3(), r2: new THREE.Vector3(), tmp: new THREE.Vector3(),
+  neck: new THREE.Vector3(), torsoPos: new THREE.Vector3()
+};
+const M = new THREE.Matrix4(), Y = new THREE.Vector3(0, 1, 0);
+
+function orient(obj, right, up) {          // ใช้แกน x=right, y=up, z=right×up
+  const f = V.f.crossVectors(right, up).normalize();
+  M.makeBasis(right, up, f); obj.quaternion.setFromRotationMatrix(M);
+}
+function ortho(right, up) { right.addScaledVector(up, -right.dot(up)); return right.normalize(); }
+
+function placeChain(c, start, d1, d2, len1, len2) {
+  c.a.position.copy(start); c.a.quaternion.setFromUnitVectors(Y, d1); c.a.scale.y = len1;
+  c.j.position.copy(start);
+  const mid = V.a.copy(start).addScaledVector(d1, len1);
+  c.b.position.copy(mid); c.b.quaternion.setFromUnitVectors(Y, d2); c.b.scale.y = len2;
+  c.k.position.copy(mid);
+  const end = V.b.copy(mid).addScaledVector(d2, len2);
+  c.e.position.copy(end);
+  return end;
+}
+const dir = (a, b) => new THREE.Vector3().subVectors(P[b], P[a]).normalize();
+
+function applyPose() {
+  // สะโพก / ลำตัว
+  const hipMid = V.a.addVectors(P[23], P[24]).multiplyScalar(.5).clone();
+  const shMid = V.b.addVectors(P[11], P[12]).multiplyScalar(.5).clone();
+  const up = V.up.subVectors(shMid, hipMid).normalize();
+  if (up.y < .3) up.set(0, 1, 0);                        // กันท่าพลิกคว่ำจากข้อมูลผิดพลาด
+
+  const rT = ortho(V.r.subVectors(P[12], P[11]), up);
+  av.pelvis.position.copy(root).addScaledVector(up, .02);
+  const rP = ortho(V.r2.subVectors(P[24], P[23]), up);
+  orient(av.pelvis, rP, up);
+
+  const torsoPos = V.torsoPos.copy(root).addScaledVector(up, .10);
+  av.torso.position.copy(torsoPos); orient(av.torso, rT, up);
+
+  const rTc = rT.clone(), upc = up.clone();
+  const shR = torsoPos.clone().addScaledVector(rTc, L.shoulder).addScaledVector(upc, .46);
+  const shL = torsoPos.clone().addScaledVector(rTc, -L.shoulder).addScaledVector(upc, .46);
+
+  // แขน
+  placeChain(armR, shR, dir(12, 14), dir(14, 16), L.upperArm, L.foreArm);
+  placeChain(armL, shL, dir(11, 13), dir(13, 15), L.upperArm, L.foreArm);
+
+  // ขา
+  const rPc = rP.clone();
+  const hR = root.clone().addScaledVector(rPc, L.hip), hL = root.clone().addScaledVector(rPc, -L.hip);
+  const ankR = placeChain(legR, hR, dir(24, 26), dir(26, 28), L.thigh, L.shin).clone();
+  const ankL = placeChain(legL, hL, dir(23, 25), dir(25, 27), L.thigh, L.shin).clone();
+  // เท้า: ชี้ไปข้างหน้าตามลำตัว
+  const fwd = new THREE.Vector3().crossVectors(rPc, upc).normalize();
+  for (const [leg, ank] of [[legR, ankR], [legL, ankL]]) {
+    leg.e.position.copy(ank).addScaledVector(fwd, .05).y -= .03;
+    orient(leg.e, rPc, upc);
+  }
+
+  // คอ + ศีรษะ
+  const neck = torsoPos.clone().addScaledVector(upc, .55);
+  const earMid = new THREE.Vector3().addVectors(P[7], P[8]).multiplyScalar(.5);
+  const upH = new THREE.Vector3().subVectors(earMid, shMid).normalize().multiplyScalar(.5).addScaledVector(upc, .5).normalize();
+  const rH = ortho(new THREE.Vector3().subVectors(P[8], P[7]), upH);
+  if (rH.lengthSq() < .5) rH.copy(rTc);
+  av.neck.position.copy(neck).addScaledVector(upc, -.06); av.neck.quaternion.setFromUnitVectors(Y, upc); av.neck.scale.y = .12;
+  av.head.position.copy(neck).addScaledVector(upH, .17);
+  orient(av.head, rH, upH);
+
+  blob.position.x = root.x; blob.position.z = root.z;
+}
+
+/* ---------------- ใบหน้าจากกล้อง ---------------- */
+function updateFace() {
+  if (!NL || !video.videoWidth) return;
+  const nose = NL[0], e1 = NL[7], e2 = NL[8];
+  const ed = Math.abs(e1.x - e2.x);
+  const w = Math.min(.55, Math.max(.10, ed * 2.9));
+  const cx = nose.x * .6 + (e1.x + e2.x) / 2 * .4;
+  const cy = nose.y * .65 + (e1.y + e2.y) / 2 * .35;
+  const k = .35;
+  faceCrop.x += (cx - faceCrop.x) * k; faceCrop.y += (cy - faceCrop.y) * k; faceCrop.w += (w - faceCrop.w) * k;
+  const h = faceCrop.w * video.videoWidth / video.videoHeight;
+  // กลับซ้าย-ขวา (เหมือนส่องกระจก) ให้ตรงกับการขยับอวตาร
+  faceTex.repeat.set(-faceCrop.w, h);
+  faceTex.offset.set(faceCrop.x + faceCrop.w / 2, (1 - faceCrop.y) - h / 2);
+}
+
+/* ---------------- Pose landmarker ---------------- */
+let landmarker = null, stream = null, raf = 0, running = false, lastVideoTime = -1;
+let energy = 0, score = 0, tStart = 0;
+const prevPts = {};
+const MOVERS = [15, 16, 27, 28, 13, 14];
+
+const CONN = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[0,7],[0,8]];
+function drawOverlay(lm) {
+  ov.width = video.videoWidth || 640; ov.height = video.videoHeight || 480;
+  octx.clearRect(0, 0, ov.width, ov.height);
+  if (!lm) return;
+  octx.lineWidth = 3; octx.strokeStyle = '#ff7a1a'; octx.fillStyle = '#ffd23f';
+  for (const [a, b] of CONN) {
+    if ((lm[a].visibility ?? 1) < .3 || (lm[b].visibility ?? 1) < .3) continue;
+    octx.beginPath(); octx.moveTo(lm[a].x * ov.width, lm[a].y * ov.height); octx.lineTo(lm[b].x * ov.width, lm[b].y * ov.height); octx.stroke();
+  }
+  for (const i of [0,11,12,13,14,15,16,23,24,25,26,27,28]) {
+    if ((lm[i].visibility ?? 1) < .3) continue;
+    octx.beginPath(); octx.arc(lm[i].x * ov.width, lm[i].y * ov.height, 4, 0, 7); octx.fill();
+  }
+}
+
+function ingest(res) {
+  const wl = res.worldLandmarks?.[0], nl = res.landmarks?.[0];
+  if (!wl || !nl) { drawOverlay(null); return; }
+  NL = nl; drawOverlay(nl);
+  const t = new THREE.Vector3();
+  for (let i = 0; i < 33; i++) {
+    if ((nl[i].visibility ?? 1) < .3) continue;
+    // พิกัดโลก: x ขวาของภาพ, y ลง, z ไกลจากกล้อง(+) → แปลงเป็นแบบกระจก
+    t.set(-wl[i].x, -wl[i].y, -wl[i].z);
+    P[i].lerp(t, .55);
+  }
+  // เคลื่อนที่ซ้าย-ขวา / กระโดด-ย่อ จากตำแหน่งสะโพกในภาพ
+  const hx = (nl[23].x + nl[24].x) / 2, hy = (nl[23].y + nl[24].y) / 2;
+  baseY = baseY === null ? hy : baseY + (hy - baseY) * .01;
+  root.x += ((.5 - hx) * 3.0 - root.x) * .3;
+  root.y += ((.95 - (hy - baseY) * 3.0) - root.y) * .3;
+  root.y = Math.min(1.6, Math.max(.6, root.y));
+  // พลังงานการเต้น
+  let sp = 0;
+  for (const i of MOVERS) { const p = nl[i]; const q = prevPts[i]; if (q) sp += Math.hypot(p.x - q.x, p.y - q.y); prevPts[i] = { x: p.x, y: p.y }; }
+  energy += (Math.min(1, sp * 9) - energy) * .15;
+}
+
+function loop(now) {
+  if (!running) return;
+  raf = requestAnimationFrame(loop);
+  if (landmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    try { ingest(landmarker.detectForVideo(video, performance.now())); } catch (e) { console.warn(e); }
+  }
+  applyPose(); updateFace();
+
+  // HUD
+  const s = (now - tStart) / 1000;
+  $('time').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  $('bar').firstElementChild.style.width = (energy * 100).toFixed(0) + '%';
+  if (energy > .25) score += energy * .6;
+  $('score').textContent = Math.floor(score);
+
+  // แสงและพื้นเต้นตามพลังงาน
+  const t = now / 1000, pulse = (Math.sin(t * 6) + 1) / 2;
+  rim1.intensity = 12 + energy * 30 * pulse; rim2.intensity = 12 + energy * 30 * (1 - pulse);
+  for (const tl of tiles) {
+    const hue = ((tl.x + tl.z) * .06 + t * .08) % 1;
+    const on = (Math.sin(t * 4 + tl.x * .9 + tl.z * .7) + 1) / 2;
+    tl.m.emissive.setHSL(hue, .9, .08 + on * .18 * (.25 + energy));
+  }
+  renderer.render(scene, camera);
+}
+
+/* ---------------- Start / Stop ---------------- */
+async function start() {
+  const st = $('status'); $('btnStart').disabled = true;
+  try {
+    st.textContent = 'กำลังเปิดกล้อง…';
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw Object.assign(new Error('เบราว์เซอร์ไม่อนุญาตให้ใช้กล้องในหน้านี้ ต้องเปิดผ่าน http://localhost:8000 หรือ https:// (ห้ามดับเบิลคลิกเปิดไฟล์ตรง ๆ)'), { name: 'Insecure' });
+    }
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: 'user' }, audio: false });
+    video.srcObject = stream; await video.play();
+    st.textContent = 'กำลังโหลดโมเดลตรวจจับท่าทาง…';
+    if (!landmarker) {
+      const fileset = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+      const opts = (delegate) => ({
+        baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', delegate },
+        runningMode: 'VIDEO', numPoses: 1
+      });
+      try { landmarker = await PoseLandmarker.createFromOptions(fileset, opts('GPU')); }
+      catch { landmarker = await PoseLandmarker.createFromOptions(fileset, opts('CPU')); }
+    }
+    $('start').classList.add('hidden'); $('closed').classList.add('hidden');
+    for (const id of ['hud', 'pip', 'hint']) $(id).classList.remove('hidden');
+    score = 0; energy = 0; baseY = null; lastVideoTime = -1; tStart = performance.now();
+    running = true; raf = requestAnimationFrame(loop);
+  } catch (e) {
+    console.error(e);
+    const msgs = {
+      NotAllowedError: 'ไม่ได้รับอนุญาตให้ใช้กล้อง — กดไอคอนกุญแจ/กล้องข้างแถบที่อยู่ แล้วเลือก "อนุญาต" จากนั้นรีเฟรชหน้า',
+      NotFoundError: 'ไม่พบกล้องในเครื่อง',
+      NotReadableError: 'กล้องถูกโปรแกรมอื่นใช้อยู่ (เช่น Zoom, Teams, LINE) ปิดโปรแกรมเหล่านั้นแล้วลองใหม่',
+      OverconstrainedError: 'กล้องไม่รองรับความละเอียดที่ขอ'
+    };
+    st.textContent = 'เริ่มไม่สำเร็จ: ' + (msgs[e.name] || e.message);
+    stream?.getTracks().forEach((t) => t.stop()); stream = null;
+    $('btnStart').disabled = false;
+  }
+}
+
+function shutdown() {
+  if (!running) return;
+  running = false; cancelAnimationFrame(raf);
+  stream?.getTracks().forEach((t) => t.stop()); stream = null; video.srcObject = null;
+  for (const id of ['hud', 'pip', 'hint']) $(id).classList.add('hidden');
+  $('closed').classList.remove('hidden');
+  try { window.close(); } catch {}
+}
+
+$('btnStart').onclick = start;
+$('btnRestart').onclick = () => { $('btnStart').disabled = false; start(); };
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || e.code === 'KeyQ' || e.key.toLowerCase() === 'q') shutdown();   // KeyQ ใช้ได้แม้เปิดคีย์บอร์ดภาษาไทย
+});
+
+renderer.render(scene, camera);
+</script>
+</body>
+</html>
